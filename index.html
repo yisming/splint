@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=5.0, user-scalable=yes" />
+  <title>東址材料庫存查詢系統</title>
+
+  <!-- PWA & Mobile App Meta Tags (iOS & Android) -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="東址材料庫存" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0f766e" />
+  <link id="apple-touch-icon" rel="apple-touch-icon" href="" />
+  <link id="favicon" rel="icon" type="image/png" href="" />
+  <link id="pwa-manifest" rel="manifest" href="" />
+
+  <!-- Tailwind CSS & Lucide Icons -->
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+
+  <!-- Firebase Compat SDK (App + Auth 匿名登入 + Realtime Database) -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap');
+
+    html, body {
+      font-family: 'Inter', 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+      touch-action: pan-x pan-y pinch-zoom;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    /* Smooth highlight for low-stock rows */
+    .row-low-stock {
+      background-color: #fee2e2 !important;
+      color: #991b1b;
+    }
+    .row-low-stock:hover {
+      background-color: #fecaca !important;
+    }
+
+    /* Hide number input spinners for cleaner mobile entry */
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"] {
+      -moz-appearance: textfield;
+    }
+
+    @keyframes pulse-border {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.35); }
+      50% { box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.15); }
+    }
+    .alert-pulse {
+      animation: pulse-border 2s infinite;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Top Navigation / Header -->
+  <header class="bg-teal-700 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <div class="bg-white/15 p-2 rounded-xl backdrop-blur-sm">
+          <i data-lucide="clipboard-list" class="w-6 h-6 text-white"></i>
+        </div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-bold tracking-wide leading-tight">東址材料庫存查詢系統</h1>
+          <div class="flex items-center gap-2 text-xs text-teal-100 mt-0.5">
+            <span id="sync-status-dot" class="inline-block w-2 h-2 rounded-full bg-amber-300"></span>
+            <span id="sync-status-text">雲端資料庫待設定（請於程式碼填入 Firebase 金鑰）</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Toolbar -->
+      <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <!-- Font Size Controls (complements pinch-zoom) -->
+        <div class="flex items-center bg-teal-800/70 rounded-lg p-0.5 border border-teal-600/50" title="調整字體大小（亦支援手機雙指縮放）">
+          <button id="btn-font-dec" type="button" class="px-2 py-1 text-xs font-semibold hover:bg-teal-600 rounded-md transition" aria-label="縮小字體">A-</button>
+          <span id="font-scale-label" class="px-1.5 text-xs text-teal-100 font-mono">100%</span>
+          <button id="btn-font-inc" type="button" class="px-2 py-1 text-xs font-semibold hover:bg-teal-600 rounded-md transition" aria-label="放大字體">A+</button>
+        </div>
+
+        <button id="btn-pwa-modal" type="button" class="flex items-center gap-1.5 bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs sm:text-sm font-semibold px-2.5 py-1.5 rounded-lg transition shadow-sm">
+          <i data-lucide="smartphone" class="w-4 h-4"></i>
+          <span>加到手機桌面</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main id="app-main" class="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4">
+
+    <!-- Low Stock Alert Banner (Visible when any item < minimum) -->
+    <div id="low-stock-banner" class="hidden bg-red-600 text-white rounded-xl p-3.5 sm:p-4 shadow-md alert-pulse">
+      <div class="flex items-start gap-3">
+        <div class="bg-white/20 p-2 rounded-lg shrink-0 mt-0.5">
+          <i data-lucide="alert-triangle" class="w-5 h-5 text-white"></i>
+        </div>
+        <div class="flex-1 min-w-0">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="font-bold text-sm sm:text-base">庫存不足警示：以下材料低於最低應有數量，請盡快補貨！</h2>
+            <span id="low-stock-count-badge" class="bg-white text-red-700 text-xs font-bold px-2.5 py-0.5 rounded-full">0 項需補貨</span>
+          </div>
+          <p id="low-stock-list-text" class="text-xs sm:text-sm text-red-50 mt-1 leading-relaxed"></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- KPI Summary & Quick Actions Bar -->
+    <section class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">材料總品項</div>
+        <div id="kpi-total-items" class="text-2xl font-bold text-slate-800 mt-1">11</div>
+      </div>
+      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">庫存正常品項</div>
+        <div id="kpi-ok-items" class="text-2xl font-bold text-teal-600 mt-1">11</div>
+      </div>
+      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">低於最低應有數量</div>
+        <div id="kpi-low-items" class="text-2xl font-bold text-red-600 mt-1">0</div>
+      </div>
+      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-sm">
+        <div class="text-xs text-slate-500 font-medium">最後更新時間</div>
+        <div id="kpi-last-updated" class="text-sm font-semibold text-slate-700 mt-2 truncate">--</div>
+      </div>
+    </section>
+
+    <!-- Filter, Search & Batch Actions -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+        <div class="relative flex-1 min-w-[160px] max-w-xs">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input id="search-input" type="text" placeholder="搜尋品項名稱..." class="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500" />
+        </div>
+        <button id="btn-filter-low" type="button" class="flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 transition">
+          <i data-lucide="filter" class="w-3.5 h-3.5"></i>
+          <span>只看需補貨</span>
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-commit-usage" type="button" class="flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold px-3 py-1.5 rounded-lg transition shadow-sm" title="將「使用後庫存量」更新為新的「現有庫存量」，並將當日使用量歸零">
+          <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+          <span>結算今日使用量</span>
+        </button>
+        <button id="btn-add-item" type="button" class="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg transition border border-slate-300">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          <span>新增品項</span>
+        </button>
+        <button id="btn-export-csv" type="button" class="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg transition border border-slate-300">
+          <i data-lucide="download" class="w-4 h-4"></i>
+          <span>匯出 CSV</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Formula & Pinch-Zoom Hint -->
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
+      <div class="flex items-center gap-1.5">
+        <i data-lucide="calculator" class="w-3.5 h-3.5 text-teal-600"></i>
+        <span>公式：<strong>使用後庫存量 = 現有庫存量 − 當日使用量</strong>（小於最低應有數量時整列紅底警示並跳出通知）</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <i data-lucide="zoom-in" class="w-3.5 h-3.5 text-teal-600"></i>
+        <span>支援手機雙指縮放放大字體</span>
+      </div>
+    </div>
+
+    <!-- Inventory Table Card -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse" id="inventory-table">
+          <thead>
+            <tr class="bg-slate-100 border-b border-slate-200 text-slate-700 text-xs sm:text-sm font-semibold">
+              <th class="py-3 px-3 sm:px-4 whitespace-nowrap">品項</th>
+              <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">單位</th>
+              <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">庫存最低應有數量</th>
+              <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">清點日庫存量<span class="block text-[11px] font-normal text-slate-500">(現有庫存量)</span></th>
+              <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">當日使用量</th>
+              <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">使用後庫存量</th>
+              <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">狀態</th>
+            </tr>
+          </thead>
+          <tbody id="inventory-tbody" class="divide-y divide-slate-200 text-sm">
+            <!-- Rows rendered by JS -->
+          </tbody>
+        </table>
+      </div>
+      <div id="empty-state" class="hidden py-10 text-center text-slate-400 text-sm">
+        沒有符合條件的材料品項
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="bg-white border-t border-slate-200 py-4 px-4 mt-8">
+    <div class="max-w-6xl mx-auto text-center text-sm font-medium text-slate-600">
+      江熠嫻 職能治療師 2026/12 製作
+    </div>
+  </footer>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"></div>
+
+  <!-- PWA Install Guide Modal -->
+  <div id="pwa-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 sm:p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+        <div class="flex items-center gap-2">
+          <i data-lucide="smartphone" class="w-5 h-5 text-teal-600"></i>
+          <h3 class="text-lg font-bold text-slate-800">下載至手機桌面當作 APP 使用</h3>
+        </div>
+        <button id="close-pwa-modal" type="button" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div id="pwa-native-install-box" class="hidden bg-teal-50 border border-teal-200 rounded-xl p-3 flex items-center justify-between gap-2">
+        <span class="text-xs sm:text-sm text-teal-900 font-medium">此瀏覽器支援一鍵安裝應用程式！</span>
+        <button id="btn-pwa-install-now" type="button" class="bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shrink-0">立即安裝</button>
+      </div>
+
+      <div class="space-y-3 text-xs sm:text-sm text-slate-700">
+        <div class="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
+          <div class="font-bold text-slate-800 mb-1 flex items-center gap-1.5">
+            <span>🍎 iOS (iPhone / iPad Safari)</span>
+          </div>
+          <ol class="list-decimal pl-4 space-y-1 text-slate-600">
+            <li>使用 <strong>Safari</strong> 瀏覽器開啟此系統網址。</li>
+            <li>點擊底部工具列的 <strong>分享圖示</strong>（方框向上箭頭）。</li>
+            <li>往下滑選擇 <strong>「加入主畫面」</strong>，再點右上角「新增」即可。</li>
+          </ol>
+        </div>
+
+        <div class="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
+          <div class="font-bold text-slate-800 mb-1 flex items-center gap-1.5">
+            <span>🤖 Android (Chrome 瀏覽器)</span>
+          </div>
+          <ol class="list-decimal pl-4 space-y-1 text-slate-600">
+            <li>使用 <strong>Chrome</strong> 開啟此系統網址。</li>
+            <li>點擊右上角 <strong>「⋮」選單</strong>。</li>
+            <li>選擇 <strong>「安裝應用程式」</strong> 或 <strong>「加到主畫面」</strong>。</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="text-right">
+        <button id="btn-pwa-ok" type="button" class="px-4 py-2 text-sm font-semibold bg-teal-600 hover:bg-teal-700 text-white rounded-lg">我知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Item Modal -->
+  <div id="add-item-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 sm:p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+        <h3 class="text-lg font-bold text-slate-800">新增材料品項</h3>
+        <button id="close-add-modal" type="button" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <form id="add-item-form" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">品項名稱</label>
+          <input id="new-item-name" type="text" required placeholder="例如：thermoplastic sheet" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:outline-none" />
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">單位</label>
+            <input id="new-item-unit" type="text" required value="片" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">最低應有數量</label>
+            <input id="new-item-min" type="number" min="0" step="1" required value="2" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">現有庫存量</label>
+            <input id="new-item-stock" type="number" min="0" step="1" required value="4" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:outline-none" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button id="cancel-add-modal" type="button" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg">取消</button>
+          <button type="submit" class="px-4 py-2 text-sm font-semibold bg-teal-600 hover:bg-teal-700 text-white rounded-lg">確認新增</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 【步驟一】請將您的 Firebase 專案設定貼入下方 FIREBASE_CONFIG 中即可即時同步
+      // 搭配「匿名登入 (Anonymous Auth)」+ 規則 `"auth != null"`，
+      // 即可永久使用且 30 天後不會跳出安全性通知信件！
+      // =========================================================================
+     const firebaseConfig = {
+    apiKey: "AIzaSyCelFYIAWIQa3EBqx2dY_tRFAPOEkoYv2w",
+    authDomain: "splint-f0ae5.firebaseapp.com",
+    databaseURL: "https://splint-f0ae5-default-rtdb.firebaseio.com",
+    projectId: "splint-f0ae5",
+    storageBucket: "splint-f0ae5.firebasestorage.app",
+    messagingSenderId: "47578721135",
+    appId: "1:47578721135:web:630b6df2f09c9d9a81d69a",
+    measurementId: "G-RYEY3369CC"
+  };
+      const FIREBASE_DB_PATH = "east_site_inventory";
+
+      // Initial dataset matching the provided table image
+      const DEFAULT_ITEMS = [
+        { id: 'aqua_precut', name: 'aqua precut', unit: '片', minQty: 4, currentStock: 6, dailyUsed: 0 },
+        { id: 'resting_precut', name: 'resting precut', unit: '片', minQty: 2, currentStock: 4, dailyUsed: 0 },
+        { id: 'aafo_precut', name: 'AAFO precut', unit: '片', minQty: 2, currentStock: 4, dailyUsed: 0 },
+        { id: 'cushion', name: 'cushion', unit: '條', minQty: 4, currentStock: 6, dailyUsed: 0 },
+        { id: 'hook', name: 'hook', unit: '捲', minQty: 1, currentStock: 3, dailyUsed: 0 },
+        { id: 'loop', name: 'loop', unit: '捲', minQty: 1, currentStock: 3, dailyUsed: 0 },
+        { id: 'latex_sponge_l', name: '乳膠海綿條(大)', unit: '包', minQty: 2, currentStock: 4, dailyUsed: 0 },
+        { id: 'latex_sponge_m', name: '乳膠海綿條(中)', unit: '包', minQty: 2, currentStock: 4, dailyUsed: 0 },
+        { id: 'latex_sponge_s', name: '乳膠海綿條(小)', unit: '包', minQty: 2, currentStock: 4, dailyUsed: 0 },
+        { id: 'towel_l', name: '大毛巾', unit: '條', minQty: 2, currentStock: 4, dailyUsed: 0 },
+        { id: 'towel_m', name: '中毛巾', unit: '條', minQty: 2, currentStock: 4, dailyUsed: 0 }
+      ];
+
+      const STORAGE_KEY_DATA = 'east_site_inventory_data_v1';
+      const STORAGE_KEY_FONT = 'east_site_inventory_font_scale_v1';
+
+      let state = {
+        items: [],
+        lastUpdated: null,
+        searchQuery: '',
+        onlyLowStock: false,
+        fontScale: 100,
+        fbConnected: false,
+        alertedIds: new Set()
+      };
+
+      let fbDbRef = null;
+      let deferredInstallPrompt = null;
+
+      function isFirebaseConfigured() {
+        return (
+          FIREBASE_CONFIG &&
+          FIREBASE_CONFIG.apiKey &&
+          !FIREBASE_CONFIG.apiKey.startsWith('YOUR_') &&
+          FIREBASE_CONFIG.databaseURL &&
+          !FIREBASE_CONFIG.databaseURL.includes('YOUR_PROJECT_ID')
+        );
+      }
+
+      // Safe localStorage helpers
+      function saveLocal(key, val) {
+        try {
+          localStorage.setItem(key, JSON.stringify(val));
+        } catch (e) { /* ignore */ }
+      }
+      function loadLocal(key) {
+        try {
+          const raw = localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : null;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      // Generate PWA Icon & Manifest dynamically so Android & iOS Add-to-Home-Screen works out of the box
+      function setupPWA() {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = 512;
+          canvas.height = 512;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#0f766e';
+            ctx.beginPath();
+            ctx.roundRect(0, 0, 512, 512, 96);
+            ctx.fill();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 210px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('東址', 256, 210);
+
+            ctx.font = 'bold 96px sans-serif';
+            ctx.fillStyle = '#fde68a';
+            ctx.fillText('庫存', 256, 365);
+
+            const iconDataUrl = canvas.toDataURL('image/png');
+            document.getElementById('apple-touch-icon').href = iconDataUrl;
+            document.getElementById('favicon').href = iconDataUrl;
+
+            const manifest = {
+              name: '東址材料庫存查詢系統',
+              short_name: '東址庫存',
+              description: '東址職能治療材料庫存查詢與即時警示系統',
+              start_url: window.location.href,
+              display: 'standalone',
+              background_color: '#f8fafc',
+              theme_color: '#0f766e',
+              icons: [
+                { src: iconDataUrl, sizes: '192x192', type: 'image/png' },
+                { src: iconDataUrl, sizes: '512x512', type: 'image/png' }
+              ]
+            };
+            const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+            document.getElementById('pwa-manifest').href = URL.createObjectURL(blob);
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        const box = document.getElementById('pwa-native-install-box');
+        if (box) box.classList.remove('hidden');
+      });
+
+      // Toast Notification
+      function showToast(title, message, type = 'info') {
+        const container = document.getElementById('toast-container');
+        if (!container) return;
+
+        const colors = {
+          danger: 'bg-red-600 text-white border-red-700',
+          success: 'bg-teal-700 text-white border-teal-800',
+          info: 'bg-slate-800 text-white border-slate-900',
+          warning: 'bg-amber-500 text-slate-900 border-amber-600'
+        };
+        const toast = document.createElement('div');
+        toast.className = `pointer-events-auto rounded-xl border p-3.5 shadow-lg transition-all duration-300 ${colors[type] || colors.info}`;
+        toast.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="font-bold text-sm">${escapeHtml(title)}</div>
+              <div class="text-xs opacity-95 mt-0.5 leading-snug">${escapeHtml(message)}</div>
+            </div>
+            <button type="button" class="opacity-80 hover:opacity-100 text-xs font-bold px-1">✕</button>
+          </div>
+        `;
+        toast.querySelector('button').addEventListener('click', () => toast.remove());
+        container.appendChild(toast);
+        setTimeout(() => {
+          toast.style.opacity = '0';
+          setTimeout(() => toast.remove(), 300);
+        }, 4500);
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function formatTime(isoStr) {
+        if (!isoStr) return '--';
+        const d = new Date(isoStr);
+        if (isNaN(d.getTime())) return '--';
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      }
+
+      // Compute post-use stock: 使用後庫存量 = 現有庫存量 - 當日使用量
+      function getPostUseStock(item) {
+        const cur = Number(item.currentStock) || 0;
+        const used = Number(item.dailyUsed) || 0;
+        return cur - used;
+      }
+
+      function isLowStock(item) {
+        return getPostUseStock(item) < (Number(item.minQty) || 0);
+      }
+
+      function checkAndNotifyLowStock(triggerToast = false) {
+        const lowItems = state.items.filter(isLowStock);
+        const banner = document.getElementById('low-stock-banner');
+        const badge = document.getElementById('low-stock-count-badge');
+        const listText = document.getElementById('low-stock-list-text');
+
+        if (lowItems.length > 0) {
+          banner.classList.remove('hidden');
+          badge.textContent = `${lowItems.length} 項需補貨`;
+          listText.textContent = lowItems
+            .map((it) => `${it.name}（使用後 ${getPostUseStock(it)} ${it.unit} / 最低應有 ${it.minQty} ${it.unit}）`)
+            .join('、');
+
+          if (triggerToast) {
+            lowItems.forEach((it) => {
+              if (!state.alertedIds.has(it.id)) {
+                state.alertedIds.add(it.id);
+                showToast(
+                  `補貨通知：${it.name}`,
+                  `使用後庫存量 (${getPostUseStock(it)} ${it.unit}) 已低於最低應有數量 (${it.minQty} ${it.unit})，請補充材料！`,
+                  'danger'
+                );
+              }
+            });
+          }
+        } else {
+          banner.classList.add('hidden');
+        }
+
+        state.items.forEach((it) => {
+          if (!isLowStock(it)) state.alertedIds.delete(it.id);
+        });
+      }
+
+      function renderTable() {
+        const tbody = document.getElementById('inventory-tbody');
+        const emptyState = document.getElementById('empty-state');
+        const q = state.searchQuery.trim().toLowerCase();
+
+        const filtered = state.items.filter((item) => {
+          const matchesSearch = !q || item.name.toLowerCase().includes(q);
+          const matchesLow = !state.onlyLowStock || isLowStock(item);
+          return matchesSearch && matchesLow;
+        });
+
+        tbody.innerHTML = '';
+
+        if (filtered.length === 0) {
+          emptyState.classList.remove('hidden');
+        } else {
+          emptyState.classList.add('hidden');
+        }
+
+        filtered.forEach((item) => {
+          const postUse = getPostUseStock(item);
+          const low = isLowStock(item);
+
+          const tr = document.createElement('tr');
+          tr.className = low
+            ? 'row-low-stock transition-colors font-medium'
+            : 'hover:bg-slate-50 transition-colors';
+
+          tr.innerHTML = `
+            <td class="py-3 px-3 sm:px-4 font-semibold whitespace-nowrap">
+              <div class="flex items-center gap-1.5">
+                ${low ? '<span class="inline-block w-2 h-2 rounded-full bg-red-600 shrink-0"></span>' : ''}
+                <span>${escapeHtml(item.name)}</span>
+              </div>
+            </td>
+            <td class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">${escapeHtml(item.unit)}</td>
+            <td class="py-3 px-2 sm:px-3 text-center font-mono font-semibold">${item.minQty}</td>
+            <td class="py-3 px-2 sm:px-3 text-center">
+              <div class="inline-flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden shadow-2xs">
+                <button type="button" data-action="dec-stock" data-id="${escapeHtml(item.id)}" class="px-2 py-1 text-slate-600 hover:bg-slate-100 active:bg-slate-200 font-bold text-sm">−</button>
+                <input type="number" min="0" step="1" data-action="input-stock" data-id="${escapeHtml(item.id)}" value="${item.currentStock}" class="w-12 text-center py-1 text-sm font-mono font-semibold text-slate-800 focus:outline-none" aria-label="${escapeHtml(item.name)} 現有庫存量" />
+                <button type="button" data-action="inc-stock" data-id="${escapeHtml(item.id)}" class="px-2 py-1 text-slate-600 hover:bg-slate-100 active:bg-slate-200 font-bold text-sm">+</button>
+              </div>
+            </td>
+            <td class="py-3 px-2 sm:px-3 text-center">
+              <div class="inline-flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden shadow-2xs">
+                <button type="button" data-action="dec-used" data-id="${escapeHtml(item.id)}" class="px-2 py-1 text-slate-600 hover:bg-slate-100 active:bg-slate-200 font-bold text-sm">−</button>
+                <input type="number" min="0" step="1" data-action="input-used" data-id="${escapeHtml(item.id)}" value="${item.dailyUsed}" class="w-12 text-center py-1 text-sm font-mono font-semibold text-slate-800 focus:outline-none" aria-label="${escapeHtml(item.name)} 當日使用量" />
+                <button type="button" data-action="inc-used" data-id="${escapeHtml(item.id)}" class="px-2 py-1 text-slate-600 hover:bg-slate-100 active:bg-slate-200 font-bold text-sm">+</button>
+              </div>
+            </td>
+            <td class="py-3 px-2 sm:px-3 text-center font-mono text-base font-bold ${low ? 'text-red-700' : 'text-teal-700'}">
+              ${postUse}
+            </td>
+            <td class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">
+              ${
+                low
+                  ? '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-red-600 text-white shadow-xs">需補充材料</span>'
+                  : '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-teal-100 text-teal-800">庫存充足</span>'
+              }
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+
+        // Update KPIs
+        const lowCount = state.items.filter(isLowStock).length;
+        document.getElementById('kpi-total-items').textContent = state.items.length;
+        document.getElementById('kpi-ok-items').textContent = state.items.length - lowCount;
+        document.getElementById('kpi-low-items').textContent = lowCount;
+        document.getElementById('kpi-last-updated').textContent = formatTime(state.lastUpdated);
+      }
+
+      // Persist state to localStorage & Firebase Realtime Database
+      async function persistState(triggerToast = false) {
+        state.lastUpdated = new Date().toISOString();
+        const payload = {
+          items: state.items,
+          lastUpdated: state.lastUpdated
+        };
+        saveLocal(STORAGE_KEY_DATA, payload);
+
+        checkAndNotifyLowStock(triggerToast);
+        renderTable();
+
+        if (state.fbConnected && fbDbRef) {
+          try {
+            await fbDbRef.set(payload);
+          } catch (err) {
+            showToast('雲端寫入失敗', err.message || '請確認 Firebase 匿名登入與安全規則設定', 'warning');
+          }
+        }
+      }
+
+      function updateSyncBadge(mode, text) {
+        const dot = document.getElementById('sync-status-dot');
+        const label = document.getElementById('sync-status-text');
+        if (mode === 'connected') {
+          dot.className = 'inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+        } else if (mode === 'error') {
+          dot.className = 'inline-block w-2 h-2 rounded-full bg-red-400';
+        } else {
+          dot.className = 'inline-block w-2 h-2 rounded-full bg-amber-300';
+        }
+        label.textContent = text;
+      }
+
+      // Initialize Firebase with Anonymous Auth (prevents 30-day rule expiration & security warning emails)
+      async function initFirebase() {
+        if (!isFirebaseConfigured()) {
+          updateSyncBadge('pending', '雲端資料庫待設定（請於程式碼填入 Firebase 金鑰）');
+          return;
+        }
+
+        if (!window.firebase) {
+          updateSyncBadge('error', 'Firebase SDK 載入失敗');
+          return;
+        }
+
+        try {
+          updateSyncBadge('pending', '正在連線至雲端資料庫...');
+          if (!firebase.apps.length) {
+            firebase.initializeApp(FIREBASE_CONFIG);
+          }
+
+          // Silent Anonymous Sign-In so every device satisfies `"auth != null"` rule automatically
+          await firebase.auth().signInAnonymously();
+
+          const db = firebase.database();
+          fbDbRef = db.ref(FIREBASE_DB_PATH);
+          state.fbConnected = true;
+
+          fbDbRef.on('value', (snapshot) => {
+            const val = snapshot.val();
+            if (val && Array.isArray(val.items) && val.items.length > 0) {
+              state.items = val.items;
+              state.lastUpdated = val.lastUpdated || new Date().toISOString();
+              saveLocal(STORAGE_KEY_DATA, val);
+              checkAndNotifyLowStock(false);
+              renderTable();
+            } else {
+              fbDbRef.set({
+                items: state.items,
+                lastUpdated: new Date().toISOString()
+              });
+            }
+            updateSyncBadge('connected', '雲端資料庫即時同步中');
+          }, (err) => {
+            updateSyncBadge('error', '資料庫權限或連線錯誤');
+            showToast('資料庫讀取失敗', err.message, 'danger');
+          });
+        } catch (err) {
+          updateSyncBadge('error', '雲端認證失敗，請確認已開啟匿名登入');
+          showToast('Firebase 初始化失敗', err.message, 'warning');
+        }
+      }
+
+      // Font scale helper
+      function applyFontScale(scale) {
+        state.fontScale = Math.min(150, Math.max(85, scale));
+        document.documentElement.style.fontSize = `${state.fontScale}%`;
+        document.getElementById('font-scale-label').textContent = `${state.fontScale}%`;
+        saveLocal(STORAGE_KEY_FONT, state.fontScale);
+      }
+
+      // Event Delegation for Table Inputs & Buttons
+      document.getElementById('inventory-tbody').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        const id = btn.dataset.id;
+        const item = state.items.find((it) => it.id === id);
+        if (!item) return;
+
+        if (action === 'inc-stock') item.currentStock = (Number(item.currentStock) || 0) + 1;
+        if (action === 'dec-stock') item.currentStock = Math.max(0, (Number(item.currentStock) || 0) - 1);
+        if (action === 'inc-used') item.dailyUsed = (Number(item.dailyUsed) || 0) + 1;
+        if (action === 'dec-used') item.dailyUsed = Math.max(0, (Number(item.dailyUsed) || 0) - 1);
+
+        persistState(true);
+      });
+
+      document.getElementById('inventory-tbody').addEventListener('change', (e) => {
+        const input = e.target.closest('input[data-action]');
+        if (!input) return;
+        const action = input.dataset.action;
+        const id = input.dataset.id;
+        const item = state.items.find((it) => it.id === id);
+        if (!item) return;
+
+        const val = Math.max(0, parseInt(input.value, 10) || 0);
+        if (action === 'input-stock') item.currentStock = val;
+        if (action === 'input-used') item.dailyUsed = val;
+
+        persistState(true);
+      });
+
+      // Search & Filter
+      document.getElementById('search-input').addEventListener('input', (e) => {
+        state.searchQuery = e.target.value;
+        renderTable();
+      });
+
+      document.getElementById('btn-filter-low').addEventListener('click', (e) => {
+        state.onlyLowStock = !state.onlyLowStock;
+        const btn = e.currentTarget;
+        if (state.onlyLowStock) {
+          btn.classList.add('bg-red-600', 'text-white', 'border-red-600');
+          btn.classList.remove('text-slate-700', 'border-slate-300', 'hover:bg-slate-100');
+        } else {
+          btn.classList.remove('bg-red-600', 'text-white', 'border-red-600');
+          btn.classList.add('text-slate-700', 'border-slate-300', 'hover:bg-slate-100');
+        }
+        renderTable();
+      });
+
+      // Commit Daily Usage
+      document.getElementById('btn-commit-usage').addEventListener('click', () => {
+        const hasUsage = state.items.some((it) => (Number(it.dailyUsed) || 0) > 0);
+        if (!hasUsage) {
+          showToast('無須結算', '目前所有品項的當日使用量皆為 0', 'info');
+          return;
+        }
+        state.items.forEach((it) => {
+          it.currentStock = getPostUseStock(it);
+          it.dailyUsed = 0;
+        });
+        persistState(true);
+        showToast('結算完成', '已將使用後庫存量更新為最新現有庫存量，當日使用量已歸零。', 'success');
+      });
+
+      // Export CSV
+      document.getElementById('btn-export-csv').addEventListener('click', () => {
+        const headers = ['品項', '單位', '庫存最低應有數量', '清點日庫存量', '當日使用量', '使用後庫存量', '狀態'];
+        const rows = state.items.map((it) => {
+          const post = getPostUseStock(it);
+          const status = isLowStock(it) ? '需補充材料' : '庫存充足';
+          return [it.name, it.unit, it.minQty, it.currentStock, it.dailyUsed, post, status];
+        });
+        const csvContent = '\uFEFF' + [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `東址材料庫存_${new Date().toISOString().slice(0, 10)}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('匯出成功', '已下載 CSV 庫存報表', 'success');
+      });
+
+      // Font scale buttons
+      document.getElementById('btn-font-dec').addEventListener('click', () => applyFontScale(state.fontScale - 10));
+      document.getElementById('btn-font-inc').addEventListener('click', () => applyFontScale(state.fontScale + 10));
+
+      // PWA Modal
+      const pwaModal = document.getElementById('pwa-modal');
+      document.getElementById('btn-pwa-modal').addEventListener('click', () => pwaModal.classList.remove('hidden'));
+      document.getElementById('close-pwa-modal').addEventListener('click', () => pwaModal.classList.add('hidden'));
+      document.getElementById('btn-pwa-ok').addEventListener('click', () => pwaModal.classList.add('hidden'));
+      document.getElementById('btn-pwa-install-now').addEventListener('click', async () => {
+        if (!deferredInstallPrompt) return;
+        deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        document.getElementById('pwa-native-install-box').classList.add('hidden');
+      });
+
+      // Add Item Modal
+      const addModal = document.getElementById('add-item-modal');
+      document.getElementById('btn-add-item').addEventListener('click', () => addModal.classList.remove('hidden'));
+      document.getElementById('close-add-modal').addEventListener('click', () => addModal.classList.add('hidden'));
+      document.getElementById('cancel-add-modal').addEventListener('click', () => addModal.classList.add('hidden'));
+      document.getElementById('add-item-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = document.getElementById('new-item-name').value.trim();
+        const unit = document.getElementById('new-item-unit').value.trim() || '個';
+        const minQty = Math.max(0, parseInt(document.getElementById('new-item-min').value, 10) || 0);
+        const currentStock = Math.max(0, parseInt(document.getElementById('new-item-stock').value, 10) || 0);
+        if (!name) return;
+
+        state.items.push({
+          id: 'item_' + Date.now(),
+          name,
+          unit,
+          minQty,
+          currentStock,
+          dailyUsed: 0
+        });
+        document.getElementById('add-item-form').reset();
+        addModal.classList.add('hidden');
+        persistState(true);
+        showToast('已新增品項', `${name} 已加入庫存清單`, 'success');
+      });
+
+      // Initialize App
+      function init() {
+        setupPWA();
+
+        const savedFont = loadLocal(STORAGE_KEY_FONT);
+        if (savedFont) applyFontScale(savedFont);
+
+        const savedData = loadLocal(STORAGE_KEY_DATA);
+        if (savedData && Array.isArray(savedData.items) && savedData.items.length > 0) {
+          state.items = savedData.items;
+          state.lastUpdated = savedData.lastUpdated || new Date().toISOString();
+        } else {
+          state.items = JSON.parse(JSON.stringify(DEFAULT_ITEMS));
+          state.lastUpdated = new Date().toISOString();
+        }
+
+        checkAndNotifyLowStock(false);
+        renderTable();
+        initFirebase();
+
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
