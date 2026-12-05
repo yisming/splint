@@ -306,16 +306,16 @@
       // 搭配「匿名登入 (Anonymous Auth)」+ 規則 `"auth != null"`，
       // 即可永久使用且 30 天後不會跳出安全性通知信件！
       // =========================================================================
-     const firebaseConfig = {
-    apiKey: "AIzaSyCelFYIAWIQa3EBqx2dY_tRFAPOEkoYv2w",
-    authDomain: "splint-f0ae5.firebaseapp.com",
-    databaseURL: "https://splint-f0ae5-default-rtdb.firebaseio.com",
-    projectId: "splint-f0ae5",
-    storageBucket: "splint-f0ae5.firebasestorage.app",
-    messagingSenderId: "47578721135",
-    appId: "1:47578721135:web:630b6df2f09c9d9a81d69a",
-    measurementId: "G-RYEY3369CC"
-  };
+      const FIREBASE_CONFIG = {
+        apiKey: "AIzaSyCelFYIAWIQa3EBqx2dY_tRFAPOEkoYv2w",
+        authDomain: "splint-f0ae5.firebaseapp.com",
+        databaseURL: "https://splint-f0ae5-default-rtdb.firebaseio.com",
+        projectId: "splint-f0ae5",
+        storageBucket: "splint-f0ae5.firebasestorage.app",
+        messagingSenderId: "47578721135",
+        appId: "1:47578721135:web:630b6df2f09c9d9a81d69a",
+        measurementId: "G-RYEY3369CC"
+      };
       const FIREBASE_DB_PATH = "east_site_inventory";
 
       // Initial dataset matching the provided table image
@@ -349,13 +349,13 @@
       let fbDbRef = null;
       let deferredInstallPrompt = null;
 
+      function hasApiKey() {
+        return Boolean(FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey && !FIREBASE_CONFIG.apiKey.startsWith('YOUR_'));
+      }
       function isFirebaseConfigured() {
         return (
-          FIREBASE_CONFIG &&
-          FIREBASE_CONFIG.apiKey &&
-          !FIREBASE_CONFIG.apiKey.startsWith('YOUR_') &&
-          FIREBASE_CONFIG.databaseURL &&
-          !FIREBASE_CONFIG.databaseURL.includes('https://splint-f0ae5-default-rtdb.firebaseio.com/')
+          hasApiKey() &&
+          Boolean(FIREBASE_CONFIG.databaseURL && !FIREBASE_CONFIG.databaseURL.includes('YOUR_PROJECT_ID'))
         );
       }
 
@@ -627,8 +627,13 @@
 
       // Initialize Firebase with Anonymous Auth (prevents 30-day rule expiration & security warning emails)
       async function initFirebase() {
-        if (!isFirebaseConfigured()) {
+        if (!hasApiKey()) {
           updateSyncBadge('pending', '雲端資料庫待設定（請於程式碼填入 Firebase 金鑰）');
+          return;
+        }
+        if (!isFirebaseConfigured()) {
+          updateSyncBadge('error', '缺少 databaseURL（請於 FIREBASE_CONFIG 補上資料庫網址）');
+          showToast('設定不完整', 'FIREBASE_CONFIG 缺少 databaseURL，請從 Realtime Database「資料」分頁複製網址填入', 'danger');
           return;
         }
 
@@ -652,10 +657,13 @@
 
           fbDbRef.on('value', (snapshot) => {
             const val = snapshot.val();
-            if (val && Array.isArray(val.items) && val.items.length > 0) {
-              state.items = val.items;
+            const rawItems = val && val.items
+              ? (Array.isArray(val.items) ? val.items : (typeof val.items === 'object' ? Object.values(val.items) : []))
+              : [];
+            if (rawItems.length > 0) {
+              state.items = rawItems;
               state.lastUpdated = val.lastUpdated || new Date().toISOString();
-              saveLocal(STORAGE_KEY_DATA, val);
+              saveLocal(STORAGE_KEY_DATA, { items: state.items, lastUpdated: state.lastUpdated });
               checkAndNotifyLowStock(false);
               renderTable();
             } else {
@@ -700,6 +708,25 @@
         persistState(true);
       });
 
+      let inputSyncTimer = null;
+      document.getElementById('inventory-tbody').addEventListener('input', (e) => {
+        const input = e.target.closest('input[data-action]');
+        if (!input) return;
+        const action = input.dataset.action;
+        const id = input.dataset.id;
+        const item = state.items.find((it) => it.id === id);
+        if (!item) return;
+
+        const val = Math.max(0, parseInt(input.value, 10) || 0);
+        if (action === 'input-stock') item.currentStock = val;
+        if (action === 'input-used') item.dailyUsed = val;
+
+        clearTimeout(inputSyncTimer);
+        inputSyncTimer = setTimeout(() => {
+          persistState(true);
+        }, 400);
+      });
+
       document.getElementById('inventory-tbody').addEventListener('change', (e) => {
         const input = e.target.closest('input[data-action]');
         if (!input) return;
@@ -708,6 +735,7 @@
         const item = state.items.find((it) => it.id === id);
         if (!item) return;
 
+        clearTimeout(inputSyncTimer);
         const val = Math.max(0, parseInt(input.value, 10) || 0);
         if (action === 'input-stock') item.currentStock = val;
         if (action === 'input-used') item.dailyUsed = val;
