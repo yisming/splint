@@ -157,10 +157,6 @@
           <i data-lucide="plus" class="w-4 h-4"></i>
           <span>新增品項</span>
         </button>
-        <button id="btn-export-csv" type="button" class="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg transition border border-slate-300">
-          <i data-lucide="download" class="w-4 h-4"></i>
-          <span>匯出 CSV</span>
-        </button>
       </div>
     </section>
 
@@ -327,6 +323,7 @@
         { id: 'cushion', name: 'cushion', unit: '條', minQty: 4, currentStock: 6, dailyUsed: 0 },
         { id: 'hook', name: 'hook', unit: '捲', minQty: 1, currentStock: 3, dailyUsed: 0 },
         { id: 'loop', name: 'loop', unit: '捲', minQty: 1, currentStock: 3, dailyUsed: 0 },
+        { id: 'moleskin', name: 'moleskin', unit: '捲', minQty: 2, currentStock: 4, dailyUsed: 0 },
         { id: 'latex_sponge_l', name: '乳膠海綿條(大)', unit: '包', minQty: 2, currentStock: 4, dailyUsed: 0 },
         { id: 'latex_sponge_m', name: '乳膠海綿條(中)', unit: '包', minQty: 2, currentStock: 4, dailyUsed: 0 },
         { id: 'latex_sponge_s', name: '乳膠海綿條(小)', unit: '包', minQty: 2, currentStock: 4, dailyUsed: 0 },
@@ -493,6 +490,16 @@
             items.splice(aafoIdx + 1, 0, orfitItem);
           } else {
             items.push(orfitItem);
+          }
+        }
+        const hasMoleskin = items.some((it) => it && (it.id === 'moleskin' || String(it.name).toLowerCase() === 'moleskin'));
+        if (!hasMoleskin) {
+          const moleskinItem = { id: 'moleskin', name: 'moleskin', unit: '捲', minQty: 2, currentStock: 4, dailyUsed: 0 };
+          const loopIdx = items.findIndex((it) => it && (it.id === 'loop' || String(it.name).toLowerCase() === 'loop'));
+          if (loopIdx >= 0) {
+            items.splice(loopIdx + 1, 0, moleskinItem);
+          } else {
+            items.push(moleskinItem);
           }
         }
         return items;
@@ -805,25 +812,6 @@
         });
         persistState(true);
         showToast('結算完成', '已將使用後庫存量更新為最新現有庫存量，當日使用量已歸零。', 'success');
-      });
-
-      // Export CSV
-      document.getElementById('btn-export-csv').addEventListener('click', () => {
-        const headers = ['品項', '單位', '庫存最低應有數量', '現有庫存量', '當日使用量', '使用後庫存量', '狀態'];
-        const rows = state.items.map((it) => {
-          const post = getPostUseStock(it);
-          const status = isLowStock(it) ? '需補充材料' : '庫存充足';
-          return [it.name, it.unit, it.minQty, it.currentStock, it.dailyUsed, post, status];
-        });
-        const csvContent = '\uFEFF' + [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `東址材料庫存_${new Date().toISOString().slice(0, 10)}.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
-        showToast('匯出成功', '已下載 CSV 庫存報表', 'success');
       });
 
       // Font scale buttons
