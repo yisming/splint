@@ -185,7 +185,7 @@
               <th class="py-3 px-3 sm:px-4 whitespace-nowrap">品項</th>
               <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">單位</th>
               <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">庫存最低應有數量</th>
-              <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">清點日庫存量<span class="block text-[11px] font-normal text-slate-500">(現有庫存量)</span></th>
+              <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">現有庫存量</th>
               <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">當日使用量</th>
               <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">使用後庫存量</th>
               <th class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">狀態</th>
@@ -323,6 +323,7 @@
         { id: 'aqua_precut', name: 'aqua precut', unit: '片', minQty: 4, currentStock: 6, dailyUsed: 0 },
         { id: 'resting_precut', name: 'resting precut', unit: '片', minQty: 2, currentStock: 4, dailyUsed: 0 },
         { id: 'aafo_precut', name: 'AAFO precut', unit: '片', minQty: 2, currentStock: 4, dailyUsed: 0 },
+        { id: 'orfitlight', name: 'orfitlight', unit: '片', minQty: 0.5, currentStock: 1, dailyUsed: 0, allowDecimal: true },
         { id: 'cushion', name: 'cushion', unit: '條', minQty: 4, currentStock: 6, dailyUsed: 0 },
         { id: 'hook', name: 'hook', unit: '捲', minQty: 1, currentStock: 3, dailyUsed: 0 },
         { id: 'loop', name: 'loop', unit: '捲', minQty: 1, currentStock: 3, dailyUsed: 0 },
@@ -473,11 +474,35 @@
         return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
       }
 
+      function isDecimalItem(item) {
+        return Boolean(item && (item.allowDecimal || item.id === 'orfitlight' || String(item.name).toLowerCase() === 'orfitlight'));
+      }
+
+      function roundClean(num) {
+        return Math.round((Number(num) || 0) * 100) / 100;
+      }
+
+      // Ensure orfitlight exists right after AAFO precut even when loading older saved data
+      function normalizeItemsList(items) {
+        if (!Array.isArray(items)) return [];
+        const hasOrfit = items.some((it) => it && (it.id === 'orfitlight' || String(it.name).toLowerCase() === 'orfitlight'));
+        if (!hasOrfit) {
+          const orfitItem = { id: 'orfitlight', name: 'orfitlight', unit: '片', minQty: 0.5, currentStock: 1, dailyUsed: 0, allowDecimal: true };
+          const aafoIdx = items.findIndex((it) => it && (it.id === 'aafo_precut' || String(it.name).toLowerCase().includes('aafo')));
+          if (aafoIdx >= 0) {
+            items.splice(aafoIdx + 1, 0, orfitItem);
+          } else {
+            items.push(orfitItem);
+          }
+        }
+        return items;
+      }
+
       // Compute post-use stock: 使用後庫存量 = 現有庫存量 - 當日使用量
       function getPostUseStock(item) {
         const cur = Number(item.currentStock) || 0;
         const used = Number(item.dailyUsed) || 0;
-        return cur - used;
+        return roundClean(cur - used);
       }
 
       function isLowStock(item) {
@@ -540,6 +565,8 @@
         filtered.forEach((item) => {
           const postUse = getPostUseStock(item);
           const low = isLowStock(item);
+          const decAllowed = isDecimalItem(item);
+          const inputStep = decAllowed ? 'any' : '1';
 
           const tr = document.createElement('tr');
           tr.className = low
@@ -558,14 +585,14 @@
             <td class="py-3 px-2 sm:px-3 text-center">
               <div class="inline-flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden shadow-2xs">
                 <button type="button" data-action="dec-stock" data-id="${escapeHtml(item.id)}" class="px-2 py-1 text-slate-600 hover:bg-slate-100 active:bg-slate-200 font-bold text-sm">−</button>
-                <input type="number" min="0" step="1" data-action="input-stock" data-id="${escapeHtml(item.id)}" value="${item.currentStock}" class="w-12 text-center py-1 text-sm font-mono font-semibold text-slate-800 focus:outline-none" aria-label="${escapeHtml(item.name)} 現有庫存量" />
+                <input type="number" min="0" step="${inputStep}" data-action="input-stock" data-id="${escapeHtml(item.id)}" value="${item.currentStock}" class="w-12 text-center py-1 text-sm font-mono font-semibold text-slate-800 focus:outline-none" aria-label="${escapeHtml(item.name)} 現有庫存量" />
                 <button type="button" data-action="inc-stock" data-id="${escapeHtml(item.id)}" class="px-2 py-1 text-slate-600 hover:bg-slate-100 active:bg-slate-200 font-bold text-sm">+</button>
               </div>
             </td>
             <td class="py-3 px-2 sm:px-3 text-center">
               <div class="inline-flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden shadow-2xs">
                 <button type="button" data-action="dec-used" data-id="${escapeHtml(item.id)}" class="px-2 py-1 text-slate-600 hover:bg-slate-100 active:bg-slate-200 font-bold text-sm">−</button>
-                <input type="number" min="0" step="1" data-action="input-used" data-id="${escapeHtml(item.id)}" value="${item.dailyUsed}" class="w-12 text-center py-1 text-sm font-mono font-semibold text-slate-800 focus:outline-none" aria-label="${escapeHtml(item.name)} 當日使用量" />
+                <input type="number" min="0" step="${inputStep}" data-action="input-used" data-id="${escapeHtml(item.id)}" value="${item.dailyUsed}" class="w-12 text-center py-1 text-sm font-mono font-semibold text-slate-800 focus:outline-none" aria-label="${escapeHtml(item.name)} 當日使用量" />
                 <button type="button" data-action="inc-used" data-id="${escapeHtml(item.id)}" class="px-2 py-1 text-slate-600 hover:bg-slate-100 active:bg-slate-200 font-bold text-sm">+</button>
               </div>
             </td>
@@ -661,7 +688,7 @@
               ? (Array.isArray(val.items) ? val.items : (typeof val.items === 'object' ? Object.values(val.items) : []))
               : [];
             if (rawItems.length > 0) {
-              state.items = rawItems;
+              state.items = normalizeItemsList(rawItems);
               state.lastUpdated = val.lastUpdated || new Date().toISOString();
               saveLocal(STORAGE_KEY_DATA, { items: state.items, lastUpdated: state.lastUpdated });
               checkAndNotifyLowStock(false);
@@ -700,10 +727,11 @@
         const item = state.items.find((it) => it.id === id);
         if (!item) return;
 
-        if (action === 'inc-stock') item.currentStock = (Number(item.currentStock) || 0) + 1;
-        if (action === 'dec-stock') item.currentStock = Math.max(0, (Number(item.currentStock) || 0) - 1);
-        if (action === 'inc-used') item.dailyUsed = (Number(item.dailyUsed) || 0) + 1;
-        if (action === 'dec-used') item.dailyUsed = Math.max(0, (Number(item.dailyUsed) || 0) - 1);
+        const delta = isDecimalItem(item) ? 0.5 : 1;
+        if (action === 'inc-stock') item.currentStock = roundClean((Number(item.currentStock) || 0) + delta);
+        if (action === 'dec-stock') item.currentStock = Math.max(0, roundClean((Number(item.currentStock) || 0) - delta));
+        if (action === 'inc-used') item.dailyUsed = roundClean((Number(item.dailyUsed) || 0) + delta);
+        if (action === 'dec-used') item.dailyUsed = Math.max(0, roundClean((Number(item.dailyUsed) || 0) - delta));
 
         persistState(true);
       });
@@ -717,7 +745,8 @@
         const item = state.items.find((it) => it.id === id);
         if (!item) return;
 
-        const val = Math.max(0, parseInt(input.value, 10) || 0);
+        const rawNum = isDecimalItem(item) ? parseFloat(input.value) : parseInt(input.value, 10);
+        const val = Math.max(0, isNaN(rawNum) ? 0 : roundClean(rawNum));
         if (action === 'input-stock') item.currentStock = val;
         if (action === 'input-used') item.dailyUsed = val;
 
@@ -736,7 +765,8 @@
         if (!item) return;
 
         clearTimeout(inputSyncTimer);
-        const val = Math.max(0, parseInt(input.value, 10) || 0);
+        const rawNum = isDecimalItem(item) ? parseFloat(input.value) : parseInt(input.value, 10);
+        const val = Math.max(0, isNaN(rawNum) ? 0 : roundClean(rawNum));
         if (action === 'input-stock') item.currentStock = val;
         if (action === 'input-used') item.dailyUsed = val;
 
@@ -779,7 +809,7 @@
 
       // Export CSV
       document.getElementById('btn-export-csv').addEventListener('click', () => {
-        const headers = ['品項', '單位', '庫存最低應有數量', '清點日庫存量', '當日使用量', '使用後庫存量', '狀態'];
+        const headers = ['品項', '單位', '庫存最低應有數量', '現有庫存量', '當日使用量', '使用後庫存量', '狀態'];
         const rows = state.items.map((it) => {
           const post = getPostUseStock(it);
           const status = isLowStock(it) ? '需補充材料' : '庫存充足';
@@ -849,7 +879,7 @@
 
         const savedData = loadLocal(STORAGE_KEY_DATA);
         if (savedData && Array.isArray(savedData.items) && savedData.items.length > 0) {
-          state.items = savedData.items;
+          state.items = normalizeItemsList(savedData.items);
           state.lastUpdated = savedData.lastUpdated || new Date().toISOString();
         } else {
           state.items = JSON.parse(JSON.stringify(DEFAULT_ITEMS));
